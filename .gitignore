@@ -1,0 +1,21 @@
+# Ambiente
+.env
+.env.*
+!.env.example
+
+# Dependências e build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Sistema
+.DS_Store
+*.log
+
+# Ferramentas locais
+.cortexkit/
+.codegraph/
+
+# Worktrees do desenvolvimento agêntico (prévias do Opex)
+/worktrees/

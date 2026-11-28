@@ -1,0 +1,72 @@
+# Projeto Compose com a porta no nome: prévias (outra PORT) não colidem com a produção.
+# O projeto não usa serviços compartilhados, então não entra em nenhuma rede externa.
+name: "opencode-multiaccount-${PORT:?defina PORT no .env}"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+      # Docker rootless: o build sai pela rede do host.
+      network: host
+    init: true
+    restart: unless-stopped
+    env_file:
+      # Opcional: worktrees de prévia podem não ter .env; aí as variáveis vêm do ambiente.
+      - path: .env
+        required: false
+    ports:
+      - "${PORT:?defina PORT no .env}:${PORT:?defina PORT no .env}"
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:?defina PORT no .env}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  app-dev:
+    pull_policy: build
+    profiles:
+      - dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+      network: host
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${PORT:?defina PORT no .env}:${PORT:?defina PORT no .env}"
+    environment:
+      NODE_ENV: development
+      PORT: ${PORT:?defina PORT no .env}
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+        - action: sync
+          path: ./index.ts
+          target: /app/index.ts
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./pnpm-lock.yaml
+        - action: rebuild
+          path: ./Dockerfile
