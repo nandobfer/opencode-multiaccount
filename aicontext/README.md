@@ -9,9 +9,9 @@ em cooldown e ativa a próxima credencial do mesmo provedor, usando o cofre do p
 
 ## Estado atual
 
-Projeto em **bootstrap** (criado em 2026-11-28): o plugin carrega no OpenCode sem comportamento, e o
-servidor de health responde em `/api/health`. A rotação de credenciais está **Planejada**. Módulos
-novos ganham um arquivo em `modules/` quando forem implementados.
+A rotação de credenciais no 429 está **Implementada** (OM-1, `modules/rotacao.md`), com cooldown,
+aviso, ferramenta e comando de status. Falta só a verificação manual no host de que a credencial
+ativada no retry já vale na repetição. O servidor de health responde em `/api/health`.
 
 ## Estado da documentação
 
@@ -43,6 +43,7 @@ Documentação planejada não prova que o código existe.
 | Arquivo | Módulo | Quando consultar |
 | --- | --- | --- |
 | `modules/base.md` | Base | Entrada do plugin, servidor de health, configuração e logs |
+| `modules/rotacao.md` | Rotação de credenciais | Hooks de 429, cooldown, opções, storage, ferramenta e comando |
 
 ## Convenções
 

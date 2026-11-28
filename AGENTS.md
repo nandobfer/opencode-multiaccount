@@ -23,8 +23,10 @@ uma regra silenciosamente.
 
 ## 2. Estado atual
 
-Bootstrap: `index.ts` define o plugin sem nenhum hook, e o servidor em `src/server` responde só
-`GET /api/health`. A rotação de credenciais está planejada em `aicontext/use-diretrizes-do-projeto.md`.
+`index.ts` define o plugin e delega a `src/plugin/setup.ts`, que implementa a rotação de credenciais
+no 429 (hooks `http.response` e `retry`, cooldown em `ctx.storage`, ferramenta `multiaccount_*` e
+comando `/multiaccount`). O contrato está em `aicontext/modules/rotacao.md`. O servidor em `src/server`
+responde só `GET /api/health`.
 Preserve nos documentos a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura
 planejada como código existente.
 

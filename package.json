@@ -11,7 +11,8 @@
     ".": "./index.ts"
   },
   "files": [
-    "index.ts"
+    "index.ts",
+    "src/plugin"
   ],
   "keywords": [
     "opencode",

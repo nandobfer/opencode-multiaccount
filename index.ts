@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin"
+import { setupMultiaccount } from "./src/plugin/setup.ts"
 
 export default Plugin.define({
   id: "opencode-multiaccount",
-  async setup() {},
+  setup: (ctx) => setupMultiaccount(ctx),
 })

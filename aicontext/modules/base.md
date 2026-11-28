@@ -2,12 +2,14 @@
 
 ## Estado
 
-**Implementado** no bootstrap: entrada do plugin sem comportamento e servidor de health. Sem lógica de
-rotação de credenciais.
+**Implementado**: entrada do plugin e servidor de health. A lógica de rotação está em
+`modules/rotacao.md`.
 
 ## Arquivos
 
-- `index.ts`: `Plugin.define` com id `opencode-multiaccount` e `setup` vazio.
+- `index.ts`: `Plugin.define` com id `opencode-multiaccount`; o `setup` delega a
+  `setupMultiaccount` (`src/plugin/setup.ts`). O `files` do `package.json` inclui `index.ts` e
+  `src/plugin` para a instalação via `github:`.
 - `src/server/app.ts`: servidor HTTP (`node:http`) e rota de health.
 - `src/server/config.ts`: carga e validação de `PORT` e `LOG_LEVEL`.
 - `src/server/logger.ts`: logger Pino central.
