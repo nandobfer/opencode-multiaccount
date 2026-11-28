@@ -8,8 +8,8 @@ sem copiar chaves.
 
 ## Como funciona
 
-1. Uma resposta 429 de um provedor passa pelo hook `http.response`. O plugin anota qual credencial
-   estava ativa e lê os headers de reset, sem ler o corpo.
+1. No envio (`http.request`), o plugin anota qual credencial estava ativa. Quando a resposta 429 passa
+   pelo `http.response`, ele recupera essa credencial e lê os headers de reset, sem ler o corpo.
 2. No hook `retry` da sessão, essa credencial entra em cooldown até o reset informado pelo provedor
    (`retryAfterMs`, `anthropic-ratelimit-*`, `retry-after`, `x-ratelimit-*`). Sem essa informação, o
    cooldown dura `defaultCooldownMs`, que por padrão é de 5 minutos.
@@ -70,7 +70,7 @@ Se uma opção for inválida ou desconhecida, o plugin não carrega e mostra uma
 
 ## Limitações
 
-- Os hooks `retry` e `http.response` são experimentais no OpenCode V2 e podem mudar.
+- Os hooks `retry`, `http.request` e `http.response` são experimentais no OpenCode V2 e podem mudar.
 - O limite de tentativas do próprio OpenCode continua valendo (cerca de 10 retries por requisição).
 - A fila de rotação vale dentro de um processo do OpenCode. Entre processos diferentes, o plugin
   confere a credencial ativa antes de trocar, o que reduz a corrida sem eliminá-la.

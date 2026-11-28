@@ -1,6 +1,7 @@
 import type { CooldownRecord, CooldownStore } from "./cooldowns.ts"
 import { activeCredentialID, credentialRefs, resolveIntegrationID, type CredentialRef } from "./credentials.ts"
 import type { Host, IntegrationSummary } from "./host.ts"
+import { withIntegrationLock } from "./lock.ts"
 import { credentialName, formatInstant, sourceLabel } from "./messages.ts"
 
 export class UserFacingError extends Error {
@@ -131,10 +132,16 @@ export async function switchCredential(
     )
   }
 
-  const cooldowns = await store.active(integration.id, now)
-  const wasInCooldown = cooldowns.get(target.id)
-  await host.activate(target.id)
-  await store.clear(integration.id, target.id)
+  const chosen = target
+  // Mesma fila da rotação automática: uma rotação em andamento termina antes, e a escolha manual
+  // (ativação e limpeza do cooldown) não é desfeita nem vista pela metade.
+  const wasInCooldown = await withIntegrationLock(integration.id, async () => {
+    const cooldowns = await store.active(integration.id, now)
+    const previous = cooldowns.get(chosen.id)
+    await host.activate(chosen.id)
+    await store.clear(integration.id, chosen.id)
+    return previous
+  })
 
   const notes = [`Credencial ${credentialName(target)} ativada em "${integration.id}".`]
   if (wasInCooldown !== undefined) {

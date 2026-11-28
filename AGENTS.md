@@ -24,7 +24,7 @@ uma regra silenciosamente.
 ## 2. Estado atual
 
 `index.ts` define o plugin e delega a `src/plugin/setup.ts`, que implementa a rotação de credenciais
-no 429 (hooks `http.response` e `retry`, cooldown em `ctx.storage`, ferramenta `multiaccount_*` e
+no 429 (hooks `http.request`, `http.response` e `retry`, cooldown em `ctx.storage`, ferramenta `multiaccount_*` e
 comando `/multiaccount`). O contrato está em `aicontext/modules/rotacao.md`. O servidor em `src/server`
 responde só `GET /api/health`.
 Preserve nos documentos a distinção entre `Implementado`, `Planejado` e `TBD`; não descreva estrutura

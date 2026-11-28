@@ -60,7 +60,14 @@ export function createFakeContext(input: {
   const messages: { sessionID: string; text: string }[] = []
   const activations: string[] = []
   const disposed: string[] = []
-  const failures = { activate: false, activateDelayMs: 0 }
+  const activationsStarted: string[] = []
+  const failures = {
+    activate: false,
+    activateDelayMs: 0,
+    /** Atraso por credencial; tem prioridade sobre `activateDelayMs`. */
+    activateDelayFor: {} as Record<string, number>,
+    syntheticFailures: 0,
+  }
 
   const connectionsOf = (integration: FakeIntegration) => [
     ...integration.credentials.map((credential) => ({
@@ -123,7 +130,9 @@ export function createFakeContext(input: {
     },
     credential: {
       activate: async ({ credentialID }: { credentialID: string }) => {
-        if (failures.activateDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, failures.activateDelayMs))
+        activationsStarted.push(credentialID)
+        const delay = failures.activateDelayFor[credentialID] ?? failures.activateDelayMs
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
         if (failures.activate) throw new Error("activate falhou")
         for (const integration of integrations.values()) {
           if (integration.credentials.some((credential) => credential.id === credentialID)) {
@@ -157,6 +166,10 @@ export function createFakeContext(input: {
         return registration(`hook:${name}`)
       },
       synthetic: async ({ sessionID, text }: { sessionID: string; text: string }) => {
+        if (failures.syntheticFailures > 0) {
+          failures.syntheticFailures--
+          throw new Error("synthetic indisponível")
+        }
         messages.push({ sessionID, text })
         return { data: {} }
       },
@@ -192,19 +205,39 @@ export function createFakeContext(input: {
     commands,
     messages,
     activations,
+    activationsStarted,
     disposed,
     failures,
     async setup() {
       const cleanup = await setupMultiaccount(this.ctx)
       return cleanup
     },
-    async response(event: { sessionID: string; providerID: string; status?: number; headers?: Record<string, string> }) {
+    /** Dispara o `http.request` e devolve o Request enviado, para correlacionar com a resposta. */
+    async request(event: { sessionID: string; providerID: string; kind?: string }) {
+      const request = new Request("https://provider.test/v1/messages")
+      await runHook("http.request", {
+        sessionID: event.sessionID,
+        agent: "build",
+        kind: event.kind ?? "primary",
+        model: { providerID: event.providerID, id: "model" },
+        request,
+      })
+      return request
+    },
+    async response(event: {
+      sessionID: string
+      providerID: string
+      status?: number
+      headers?: Record<string, string>
+      request?: Request
+      kind?: string
+    }) {
       await runHook("http.response", {
         sessionID: event.sessionID,
         agent: "build",
-        kind: "primary",
+        kind: event.kind ?? "primary",
         model: { providerID: event.providerID, id: "model" },
-        request: new Request("https://provider.test/v1/messages"),
+        request: event.request ?? new Request("https://provider.test/v1/messages"),
         response: new Response("{}", { status: event.status ?? 429, headers: event.headers ?? {} }),
       })
     },

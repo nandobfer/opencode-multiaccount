@@ -137,6 +137,42 @@ describe("corrida entre sessões", () => {
     expect(fake.storage.has("cooldown/anthropic/cred_b")).toBe(false)
   })
 
+  it("o cooldown vai para a credencial usada no envio, mesmo que outra sessão troque a ativa antes da resposta", async () => {
+    const { fake } = await setup([
+      anthropic({ credentials: [{ id: "cred_a", label: "A" }, { id: "cred_b", label: "B" }] }),
+    ])
+    const sentByA = await fake.request({ sessionID: "ses_a", providerID: "anthropic" })
+
+    const sentByB = await fake.request({ sessionID: "ses_b", providerID: "anthropic" })
+    await fake.response({ sessionID: "ses_b", providerID: "anthropic", request: sentByB })
+    await fake.retry({ sessionID: "ses_b", providerID: "anthropic" })
+    expect(fake.active.get("anthropic")).toBe("cred_b")
+
+    await fake.response({ sessionID: "ses_a", providerID: "anthropic", request: sentByA })
+    const event = await fake.retry({ sessionID: "ses_a", providerID: "anthropic" })
+
+    expect(event.decision).toEqual({ retry: true, delay: 0 })
+    expect(fake.activations).toEqual(["cred_b"])
+    expect(fake.storage.has("cooldown/anthropic/cred_a")).toBe(true)
+    expect(fake.storage.has("cooldown/anthropic/cred_b")).toBe(false)
+    expect(fake.messages).toEqual([])
+  })
+
+  it("quando outro plugin troca o Request, usa a última requisição do mesmo fluxo", async () => {
+    const { fake } = await setup([
+      anthropic({ credentials: [{ id: "cred_a", label: "A" }, { id: "cred_b", label: "B" }] }),
+    ])
+    await fake.request({ sessionID: "ses_a", providerID: "anthropic" })
+    fake.active.set("anthropic", "cred_b")
+
+    await fake.response({ sessionID: "ses_a", providerID: "anthropic", request: new Request("https://outro.test/") })
+    await fake.retry({ sessionID: "ses_a", providerID: "anthropic" })
+
+    expect(fake.storage.has("cooldown/anthropic/cred_a")).toBe(true)
+    expect(fake.storage.has("cooldown/anthropic/cred_b")).toBe(false)
+    expect(fake.activations).toEqual([])
+  })
+
   it("não troca de novo quando a ativa já mudou por outro caminho", async () => {
     const { fake } = await setup([anthropic()])
     await fake.response({ sessionID: "ses_1", providerID: "anthropic" })
@@ -184,6 +220,19 @@ describe("todas esgotadas", () => {
     expect(fake.messages[0]?.sessionID).toBe("ses_1")
     expect(fake.messages[0]?.text).toContain('todas as credenciais de "anthropic" estão em rate limit')
     expect(fake.messages[0]?.text).toContain("retry padrão")
+  })
+
+  it("se o envio do aviso falhar, o retry seguinte tenta avisar de novo", async () => {
+    const { fake } = await setup([anthropic({ credentials: [{ id: "cred_a", label: "A" }] })])
+    fake.failures.syntheticFailures = 1
+
+    await fake.retry({ sessionID: "ses_1", providerID: "anthropic" })
+    expect(fake.messages).toEqual([])
+
+    await fake.retry({ sessionID: "ses_1", providerID: "anthropic" })
+    await fake.retry({ sessionID: "ses_1", providerID: "anthropic" })
+    expect(fake.messages).toHaveLength(1)
+    expect(fake.messages[0]?.text).toContain("todas as credenciais")
   })
 
   it("não avisa com notify:false", async () => {
@@ -270,6 +319,6 @@ describe("segredos e ciclo de vida", () => {
   it("o cleanup desfaz todos os registros", async () => {
     const { fake, cleanup } = await setup([anthropic()])
     await cleanup?.()
-    expect(fake.disposed.sort()).toEqual(["command", "hook:http.response", "hook:retry", "tool"])
+    expect(fake.disposed.sort()).toEqual(["command", "hook:http.request", "hook:http.response", "hook:retry", "tool"])
   })
 })

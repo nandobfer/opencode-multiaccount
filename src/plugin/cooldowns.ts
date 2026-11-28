@@ -27,6 +27,15 @@ function parseStored(value: unknown): StoredCooldown | undefined {
   return { until, source, setAt }
 }
 
+function decodeCredentialID(encoded: string): string | undefined {
+  if (encoded === "" || encoded.includes("/")) return undefined
+  try {
+    return decodeURIComponent(encoded)
+  } catch {
+    return undefined
+  }
+}
+
 function toRecord(credentialID: string, stored: StoredCooldown): CooldownRecord {
   return { credentialID, until: stored.until, source: stored.source as CooldownSource, setAt: stored.setAt }
 }
@@ -46,12 +55,11 @@ export function createCooldownStore(storage: Host["storage"]): CooldownStore {
       const result = new Map<string, CooldownRecord>()
       for (const item of await storage.scan(prefix)) {
         const stored = parseStored(item.value)
-        const encodedID = item.key.slice(prefix.length)
-        if (stored === undefined || stored.until <= now || encodedID === "" || encodedID.includes("/")) {
+        const credentialID = decodeCredentialID(item.key.slice(prefix.length))
+        if (stored === undefined || stored.until <= now || credentialID === undefined) {
           await storage.remove(item.key)
           continue
         }
-        const credentialID = decodeURIComponent(encodedID)
         result.set(credentialID, toRecord(credentialID, stored))
       }
       return result

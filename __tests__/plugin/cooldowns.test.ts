@@ -46,6 +46,17 @@ describe("cooldown store", () => {
     expect(fake.storage.size).toBe(0)
   })
 
+  it("remove chave com percent-encoding inválido e continua a leitura", async () => {
+    const { fake, store } = makeStore()
+    fake.storage.set("cooldown/anthropic/%", { until: NOW + 1000, source: "default", setAt: NOW })
+    await store.set("anthropic", "cred_ok", { until: NOW + 1000, source: "default" }, NOW)
+
+    const active = await store.active("anthropic", NOW)
+
+    expect([...active.keys()]).toEqual(["cred_ok"])
+    expect(fake.storage.has("cooldown/anthropic/%")).toBe(false)
+  })
+
   it("codifica ids com caracteres especiais e limpa", async () => {
     const { store } = makeStore()
     await store.set("org/x", "cred/1", { until: NOW + 1000, source: "default" }, NOW)

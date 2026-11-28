@@ -11,7 +11,7 @@ segredos nem usa `accounts.json`. A inspiração é `rahadiana/opencode-multi-ac
 
 ```text
 OpenCode V2 -> plugin (index.ts -> src/plugin/setup.ts)
-  hooks session "http.response" + "retry" -> rotação com cooldown em ctx.storage
+  hooks session "http.request" + "http.response" + "retry" -> rotação com cooldown em ctx.storage
   ferramentas multiaccount_status/multiaccount_switch e comando /multiaccount
 Opex/Docker -> servidor de health (src/server, porta 4014) -> GET /api/health
 ```
@@ -24,8 +24,8 @@ com o plugin nem com o OpenCode.
 
 **Implementado** (OM-1):
 
-1. Um 429 passa pelo `http.response`. O plugin anota qual credencial estava ativa e o reset dos
-   headers, sem ler o corpo.
+1. No `http.request`, o plugin anota a credencial ativa no envio. No `http.response` de um 429, ele
+   recupera essa credencial e o reset dos headers, sem ler o corpo.
 2. No hook `retry` (`error.status === 429`), a credencial que falhou entra em cooldown até o reset do
    provedor; sem ele, até `defaultCooldownMs`.
 3. O plugin ativa a próxima credencial elegível do mesmo provedor (`ctx.credential.activate`) e

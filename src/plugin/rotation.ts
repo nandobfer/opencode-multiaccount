@@ -1,6 +1,7 @@
 import type { CooldownRecord, CooldownStore } from "./cooldowns.ts"
 import { activeCredentialID, credentialRefs, pickNext, resolveIntegrationID } from "./credentials.ts"
 import type { Host } from "./host.ts"
+import { withIntegrationLock } from "./lock.ts"
 import { activationFailedNotice, allExhaustedNotice } from "./messages.ts"
 import { isProviderEnabled, type MultiaccountOptions } from "./options.ts"
 import { computeCooldown, resetFromHeaders } from "./reset.ts"
@@ -28,26 +29,9 @@ type NoticeKind = "exhausted" | "activation" | "error"
 /** Tempo que o 429 visto no `http.response` espera pelo hook `retry` da mesma sessão. */
 export const PENDING_TTL_MS = 2 * 60 * 1000
 
-/**
- * Fila de rotações por integração, no escopo do módulo: instâncias do plugin no mesmo processo
- * compartilham a fila. Entre processos diferentes não há trava; a comparação da ativa antes de trocar
- * reduz a janela de corrida.
- */
-const locks = new Map<string, Promise<void>>()
-
-async function withLock<T>(key: string, task: () => Promise<T>): Promise<T> {
-  const previous = locks.get(key) ?? Promise.resolve()
-  const run = previous.then(task)
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  )
-  locks.set(key, tail)
-  try {
-    return await run
-  } finally {
-    if (locks.get(key) === tail) locks.delete(key)
-  }
+interface SentRequest {
+  readonly credentialID: string | undefined
+  readonly at: number
 }
 
 function earliestUntil(cooldowns: ReadonlyMap<string, CooldownRecord>): number | undefined {
@@ -59,10 +43,22 @@ function earliestUntil(cooldowns: ReadonlyMap<string, CooldownRecord>): number |
 }
 
 export interface Rotation {
+  /**
+   * Anota, no `http.request`, qual credencial estava ativa quando a requisição saiu. É ela que leva
+   * o cooldown se a resposta for 429, mesmo que outra sessão troque a ativa antes da resposta.
+   */
+  recordRequest(input: {
+    readonly sessionID: string
+    readonly providerID: string
+    readonly kind: string
+    readonly request: object
+  }): Promise<void>
   /** Registra um 429 visto no `http.response`: qual credencial falhou e o reset dos headers. */
   recordRateLimitResponse(input: {
     readonly sessionID: string
     readonly providerID: string
+    readonly kind: string
+    readonly request: object
     readonly headers: { get(name: string): string | null }
   }): Promise<void>
   /** Trata o hook `retry`. Devolve a nova decisão ou `undefined` para manter a do OpenCode. */
@@ -80,15 +76,21 @@ export function createRotation(deps: RotationDeps): Rotation {
   const { host, store, options } = deps
   const now = deps.now ?? Date.now
   const pending = new Map<string, PendingRateLimit>()
+  const sentByRequest = new WeakMap<object, SentRequest>()
+  const sentByFlow = new Map<string, SentRequest>()
   const notified = new Set<string>()
 
   const pendingKey = (sessionID: string, providerID: string) => `${sessionID}|${providerID}`
+  const flowKey = (sessionID: string, providerID: string, kind: string) => `${sessionID}|${providerID}|${kind}`
   const noticeKey = (kind: NoticeKind, sessionID: string, integrationID: string) =>
     `${kind}|${sessionID}|${integrationID}`
 
   function prune(at: number) {
     for (const [key, entry] of pending) {
       if (at - entry.at > PENDING_TTL_MS) pending.delete(key)
+    }
+    for (const [key, entry] of sentByFlow) {
+      if (at - entry.at > PENDING_TTL_MS) sentByFlow.delete(key)
     }
   }
 
@@ -100,7 +102,8 @@ export function createRotation(deps: RotationDeps): Rotation {
     try {
       await host.notify(sessionID, text)
     } catch {
-      // O aviso é o único canal do plugin; se ele falhar, a decisão de retry do OpenCode segue intacta.
+      // Sem confirmação do envio, o próximo retry tenta avisar de novo. A decisão do OpenCode segue intacta.
+      notified.delete(key)
     }
   }
 
@@ -162,12 +165,27 @@ export function createRotation(deps: RotationDeps): Rotation {
   }
 
   return {
-    async recordRateLimitResponse({ sessionID, providerID, headers }) {
+    async recordRequest({ sessionID, providerID, kind, request }) {
       if (!isProviderEnabled(options, providerID)) return
       const at = now()
       prune(at)
       const integrationID = await resolveIntegrationID(host, providerID)
-      const credentialID = activeCredentialID(await host.activeConnection(integrationID))
+      const sent: SentRequest = { credentialID: activeCredentialID(await host.activeConnection(integrationID)), at }
+      sentByRequest.set(request, sent)
+      sentByFlow.set(flowKey(sessionID, providerID, kind), sent)
+    },
+
+    async recordRateLimitResponse({ sessionID, providerID, kind, request, headers }) {
+      if (!isProviderEnabled(options, providerID)) return
+      const at = now()
+      prune(at)
+      // Outros plugins podem substituir o Request entre os hooks; sem o mesmo objeto, vale a última
+      // requisição do mesmo fluxo (sessão, provedor e tipo). Só sem nenhuma das duas lê a ativa agora.
+      const sent = sentByRequest.get(request) ?? sentByFlow.get(flowKey(sessionID, providerID, kind))
+      const credentialID =
+        sent !== undefined
+          ? sent.credentialID
+          : activeCredentialID(await host.activeConnection(await resolveIntegrationID(host, providerID)))
       pending.set(pendingKey(sessionID, providerID), {
         credentialID,
         headerUntil: resetFromHeaders(headers, at),
@@ -186,7 +204,9 @@ export function createRotation(deps: RotationDeps): Rotation {
       let integrationID = providerID
       try {
         integrationID = await resolveIntegrationID(host, providerID)
-        return await withLock(integrationID, () => rotate({ sessionID, integrationID, captured, retryAfterMs }))
+        return await withIntegrationLock(integrationID, () =>
+          rotate({ sessionID, integrationID, captured, retryAfterMs }),
+        )
       } catch (error) {
         const reason = error instanceof Error ? error.name : "erro desconhecido"
         await notifyOnce(

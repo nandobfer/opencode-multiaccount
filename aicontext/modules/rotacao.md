@@ -25,12 +25,18 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
 - `src/plugin/status.ts`: status por provedor e troca manual (`switchCredential`).
 - `src/plugin/tools.ts`, `src/plugin/commands.ts`: ferramentas `multiaccount_*` e comando
   `/multiaccount`.
+- `src/plugin/lock.ts`: fila por integração, compartilhada pela rotação e pela troca manual.
 - `src/plugin/messages.ts`: textos em pt-BR.
 
 ## Fluxo no 429
 
+0. **`http.request`**, com provedor habilitado: anota a credencial ativa (`connection.active`, só id e
+   rótulo) no momento do envio. A anotação fica no próprio `Request` (WeakMap) e na última requisição
+   do fluxo `sessionID|providerID|kind` (TTL de 2 min). Assim, se outra sessão trocar a ativa antes
+   da resposta, o cooldown ainda vai para a credencial que realmente recebeu o 429.
 1. **`http.response`**, com `status === 429` e provedor habilitado:
-   - lê a credencial ativa da integração (`connection.active`, só id e rótulo);
+   - pega a credencial anotada no envio: primeiro pelo mesmo `Request`; se outro plugin trocou o
+     objeto, pela última requisição do fluxo; só sem nenhuma das duas, pela ativa naquele momento;
    - calcula o reset a partir dos headers;
    - guarda `{ credentialID, headerUntil }` em memória, com a chave `sessionID|providerID` e TTL de
      2 min.
@@ -74,20 +80,23 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
   - `x-ratelimit-reset-requests` e `x-ratelimit-reset-tokens`, em duração da OpenAI (`6m0s`, `1s`,
     `20ms`), só quando o `x-ratelimit-remaining-*` correspondente está ausente ou ≤ 0.
   - **OpenCode Go:** TBD. Valem os headers genéricos ou o padrão.
-- **Expiração preguiçosa:** um registro com `until <= agora`, ou inválido, é removido na leitura. Não
-  há timer.
+- **Expiração preguiçosa:** um registro com `until <= agora`, com valor inválido ou com chave que não
+  decodifica (percent-encoding inválido) é removido na leitura, e a leitura continua. Não há timer.
 - **Avisos:** saem por `ctx.session.synthetic({ resume: false })`, que aparece na conversa e também
   entra no contexto do modelo.
   - Só há aviso quando todas estão esgotadas, quando o `activate` falha ou quando ocorre um erro
     inesperado.
-  - Cada aviso sai uma vez por episódio, por sessão e por integração.
+  - Cada aviso sai uma vez por episódio, por sessão e por integração. Só conta como enviado depois
+    que o `synthetic` confirma; se o envio falhar, o retry seguinte tenta de novo.
   - O episódio reinicia depois de uma rotação bem-sucedida ou de uma troca manual.
   - Uma rotação bem-sucedida não gera mensagem.
   - `notify: false` desliga os avisos. A saída do comando continua sendo enviada.
 - **Ativação global:** `ctx.credential.activate` muda a ativa da integração para todas as sessões.
   Essa troca foi aceita pelo dono.
-- **Concorrência:** a fila por integração vive no escopo do módulo e serializa as rotações das
-  instâncias do plugin no mesmo processo. Entre processos não há trava; a comparação da ativa antes de
+- **Concorrência:** a fila por integração (`src/plugin/lock.ts`) vive no escopo do módulo e
+  serializa as rotações das instâncias do plugin no mesmo processo. A troca manual
+  (`switchCredential`) usa a mesma fila para ativar e limpar o cooldown: uma rotação em andamento
+  termina antes, e a escolha manual não é desfeita depois. Entre processos não há trava; a comparação da ativa antes de
   trocar reduz a janela de corrida.
 - **Logs:** o plugin não registra nada (o stdout do OpenCode atrapalharia o TUI). O canal do dono é o
   aviso na sessão e o status.
@@ -133,7 +142,7 @@ Uma chave desconhecida ou um valor inválido faz o `setup` lançar `OptionsError
 
 ## Limitações
 
-- Os hooks `retry` e `http.response` são experimentais no V2 (`@opencode/plugin` 2.4.2).
+- Os hooks `retry`, `http.request` e `http.response` são experimentais no V2 (`@opencode/plugin` 2.4.2).
 - O limite de tentativas do OpenCode (cerca de 10 retries por requisição) continua valendo.
 - Qualquer 429 gira a credencial, inclusive um que não seja de cota (por exemplo, "fast mode credits"
   da Anthropic).
@@ -145,10 +154,12 @@ Uma chave desconhecida ou um valor inválido faz o `setup` lançar `OptionsError
 - `rotation.test.ts` cobre:
   - rotação circular e as credenciais puladas;
   - headers × `retryAfterMs`, opções e sobrescrita de `retry: false`;
-  - corrida entre sessões e ativa trocada por fora;
+  - corrida entre sessões, ativa trocada por fora e ativa trocada entre o envio e a resposta de outra
+    sessão;
+  - aviso que falha no envio e é tentado de novo;
   - expiração;
   - esgotamento, com aviso único e episódios;
   - falha no `activate`, escopo, segredos e cleanup.
 - `reset.test.ts`, `cooldowns.test.ts` e `options.test.ts`: as funções puras e o storage.
 - `tools.test.ts` e `commands.test.ts`: catálogo, status, troca por id e rótulo, cooldown limpo,
-  erros acionáveis e reinício dos avisos.
+  erros acionáveis, reinício dos avisos e troca manual durante uma rotação em andamento.

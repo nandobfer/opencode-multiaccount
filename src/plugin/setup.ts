@@ -14,12 +14,26 @@ export async function setupMultiaccount(ctx: Plugin.Context): Promise<Plugin.Cle
   const deps: ToolDeps = { host, store, onSwitch: (integrationID) => rotation.resetNotices(integrationID) }
 
   const registrations = [
+    await ctx.session.hook("http.request", async (event) => {
+      try {
+        await rotation.recordRequest({
+          sessionID: event.sessionID,
+          providerID: event.model.providerID,
+          kind: event.kind,
+          request: event.request,
+        })
+      } catch {
+        // Sem o registro, o http.response lê a credencial ativa no momento da resposta.
+      }
+    }),
     await ctx.session.hook("http.response", async (event) => {
       if (event.response.status !== 429) return
       try {
         await rotation.recordRateLimitResponse({
           sessionID: event.sessionID,
           providerID: event.model.providerID,
+          kind: event.kind,
+          request: event.request,
           headers: event.response.headers,
         })
       } catch {

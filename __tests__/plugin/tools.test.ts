@@ -115,6 +115,22 @@ describe("multiaccount_switch", () => {
     expect(fake.activations).toEqual([])
   })
 
+  it("a troca manual espera a rotação em andamento e não é desfeita por ela", async () => {
+    const fake = await setup()
+    fake.failures.activateDelayFor = { cred_b: 40 }
+
+    const rotation = fake.retry({ sessionID: "ses_1", providerID: "anthropic" })
+    while (!fake.activationsStarted.includes("cred_b")) await new Promise((resolve) => setTimeout(resolve, 1))
+    const manual = fake.tool("switch").execute({ provider: "anthropic", credential: "cred_c" }, context)
+
+    const [event] = await Promise.all([rotation, manual])
+
+    expect(event.decision).toEqual({ retry: true, delay: 0 })
+    expect(fake.activations).toEqual(["cred_b", "cred_c"])
+    expect(fake.active.get("anthropic")).toBe("cred_c")
+    expect(fake.storage.has("cooldown/anthropic/cred_c")).toBe(false)
+  })
+
   it("reinicia o aviso de esgotamento depois da troca manual", async () => {
     const fake = createFakeContext({
       integrations: [{ id: "openai", active: "cred_x", credentials: [{ id: "cred_x", label: "X" }] }],
