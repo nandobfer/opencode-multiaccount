@@ -67,6 +67,7 @@ export function createFakeContext(input: {
     /** Atraso por credencial; tem prioridade sobre `activateDelayMs`. */
     activateDelayFor: {} as Record<string, number>,
     syntheticFailures: 0,
+    activeConnection: false,
   }
 
   const connectionsOf = (integration: FakeIntegration) => [
@@ -117,6 +118,7 @@ export function createFakeContext(input: {
       },
       connection: {
         active: async (integrationID: string) => {
+          if (failures.activeConnection) throw new Error("connection.active indisponível")
           const integration = integrations.get(integrationID)
           const id = active.get(integrationID)
           const credential = integration?.credentials.find((item) => item.id === id)

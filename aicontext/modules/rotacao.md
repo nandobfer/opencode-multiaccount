@@ -33,10 +33,13 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
 0. **`http.request`**, com provedor habilitado: anota a credencial ativa (`connection.active`, só id e
    rótulo) no momento do envio. A anotação fica no próprio `Request` (WeakMap) e na última requisição
    do fluxo `sessionID|providerID|kind` (TTL de 2 min). Assim, se outra sessão trocar a ativa antes
-   da resposta, o cooldown ainda vai para a credencial que realmente recebeu o 429.
+   da resposta, o cooldown ainda vai para a credencial que realmente recebeu o 429. A entrada do fluxo
+   é apagada logo no início do hook, antes de qualquer chamada: se a captura falhar, a resposta não
+   herda a credencial da requisição anterior.
 1. **`http.response`**, com `status === 429` e provedor habilitado:
    - pega a credencial anotada no envio: primeiro pelo mesmo `Request`; se outro plugin trocou o
      objeto, pela última requisição do fluxo; só sem nenhuma das duas, pela ativa naquele momento;
+   - consome a captura (remove do Request e do fluxo), para que ela não valha para outra resposta;
    - calcula o reset a partir dos headers;
    - guarda `{ credentialID, headerUntil }` em memória, com a chave `sessionID|providerID` e TTL de
      2 min.

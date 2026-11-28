@@ -173,6 +173,40 @@ describe("corrida entre sessões", () => {
     expect(fake.activations).toEqual([])
   })
 
+  it("se a captura do envio falhar, não herda a credencial de uma requisição anterior do fluxo", async () => {
+    const { fake } = await setup([
+      anthropic({ credentials: [{ id: "cred_a", label: "A" }, { id: "cred_b", label: "B" }] }),
+    ])
+    await fake.request({ sessionID: "ses_a", providerID: "anthropic" })
+    fake.active.set("anthropic", "cred_b")
+
+    fake.failures.activeConnection = true
+    await fake.request({ sessionID: "ses_a", providerID: "anthropic" })
+    fake.failures.activeConnection = false
+
+    await fake.response({ sessionID: "ses_a", providerID: "anthropic", request: new Request("https://outro.test/") })
+    await fake.retry({ sessionID: "ses_a", providerID: "anthropic" })
+
+    expect(fake.storage.has("cooldown/anthropic/cred_b")).toBe(true)
+    expect(fake.storage.has("cooldown/anthropic/cred_a")).toBe(false)
+    expect(fake.activations).toEqual(["cred_a"])
+  })
+
+  it("a captura do envio é consumida pela resposta e não vale para a próxima", async () => {
+    const { fake } = await setup([
+      anthropic({ credentials: [{ id: "cred_a", label: "A" }, { id: "cred_b", label: "B" }] }),
+    ])
+    await fake.request({ sessionID: "ses_a", providerID: "anthropic" })
+    await fake.response({ sessionID: "ses_a", providerID: "anthropic", request: new Request("https://outro.test/") })
+    await fake.retry({ sessionID: "ses_a", providerID: "anthropic" })
+    expect(fake.active.get("anthropic")).toBe("cred_b")
+
+    await fake.response({ sessionID: "ses_a", providerID: "anthropic", request: new Request("https://outro.test/") })
+    await fake.retry({ sessionID: "ses_a", providerID: "anthropic" })
+
+    expect(fake.storage.has("cooldown/anthropic/cred_b")).toBe(true)
+  })
+
   it("não troca de novo quando a ativa já mudou por outro caminho", async () => {
     const { fake } = await setup([anthropic()])
     await fake.response({ sessionID: "ses_1", providerID: "anthropic" })

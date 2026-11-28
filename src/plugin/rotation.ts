@@ -167,12 +167,15 @@ export function createRotation(deps: RotationDeps): Rotation {
   return {
     async recordRequest({ sessionID, providerID, kind, request }) {
       if (!isProviderEnabled(options, providerID)) return
+      // Antes de qualquer await: se esta captura falhar, a resposta não pode herdar a da requisição anterior.
+      const flow = flowKey(sessionID, providerID, kind)
+      sentByFlow.delete(flow)
       const at = now()
       prune(at)
       const integrationID = await resolveIntegrationID(host, providerID)
       const sent: SentRequest = { credentialID: activeCredentialID(await host.activeConnection(integrationID)), at }
       sentByRequest.set(request, sent)
-      sentByFlow.set(flowKey(sessionID, providerID, kind), sent)
+      sentByFlow.set(flow, sent)
     },
 
     async recordRateLimitResponse({ sessionID, providerID, kind, request, headers }) {
@@ -181,7 +184,10 @@ export function createRotation(deps: RotationDeps): Rotation {
       prune(at)
       // Outros plugins podem substituir o Request entre os hooks; sem o mesmo objeto, vale a última
       // requisição do mesmo fluxo (sessão, provedor e tipo). Só sem nenhuma das duas lê a ativa agora.
-      const sent = sentByRequest.get(request) ?? sentByFlow.get(flowKey(sessionID, providerID, kind))
+      const flow = flowKey(sessionID, providerID, kind)
+      const sent = sentByRequest.get(request) ?? sentByFlow.get(flow)
+      sentByRequest.delete(request)
+      sentByFlow.delete(flow)
       const credentialID =
         sent !== undefined
           ? sent.credentialID
