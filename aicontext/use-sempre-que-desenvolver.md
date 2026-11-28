@@ -20,12 +20,14 @@ Regras gerais do opencode-multiaccount. Leia antes de qualquer implementação.
 ## Estrutura atual
 
 ```text
-index.ts              # entrada do plugin (Plugin.define)
+index.ts              # entrada do plugin (Plugin.define -> src/plugin/setup.ts)
+src/plugin/           # rotação de credenciais (hooks, cooldowns, ferramenta e comando)
 src/server/           # servidor de health para o deploy do Opex
   app.ts              # servidor HTTP e rotas
   config.ts           # PORT e LOG_LEVEL validados
   logger.ts           # Pino
   index.ts            # startup e encerramento
+__tests__/plugin/     # testes Vitest do plugin (ctx simulado em fake-context.ts)
 __tests__/server/     # testes Vitest do servidor
 aicontext/            # documentação para IA
 ```

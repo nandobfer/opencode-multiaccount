@@ -10,29 +10,33 @@ segredos nem usa `accounts.json`. A inspiração é `rahadiana/opencode-multi-ac
 ## Estado implementado
 
 ```text
-OpenCode V2 -> plugin (index.ts, sem comportamento ainda)
+OpenCode V2 -> plugin (index.ts -> src/plugin/setup.ts)
+  hooks session "http.request" + "http.response" + "retry" -> rotação com cooldown em ctx.storage
+  ferramentas multiaccount_status/multiaccount_switch e comando /multiaccount
 Opex/Docker -> servidor de health (src/server, porta 4014) -> GET /api/health
 ```
 
-O repositório está em bootstrap: o pacote do plugin carrega no OpenCode, mas ainda não registra
-nenhum hook. O servidor de health existe só para o deploy do Opex (container, porta e health check);
-ele não conversa com o plugin nem com o OpenCode.
+O plugin faz a rotação de credenciais no 429; o contrato completo está em `modules/rotacao.md`. O
+servidor de health existe só para o deploy do Opex (container, porta e health check) e não conversa
+com o plugin nem com o OpenCode.
 
-## Lógica planejada do plugin
+## Lógica do plugin
 
-**Planejado** (descrito pelo dono, não implementado):
+**Implementado** (OM-1):
 
-1. Um 429 chega no hook de retry da sessão (`ctx.session`), com o status do erro e o número da
-   tentativa.
-2. O plugin marca a credencial ativa em cooldown, usando o reset informado pelo provedor quando houver.
-3. Ele ativa a próxima credencial do mesmo provedor (`ctx.credential.activate`) e pede retry sem
-   espera.
-4. Quando todas estão em cooldown, mantém o retry normal e avisa.
-5. O estado de cooldown fica em `ctx.storage`; status e troca manual entram como ferramenta/comando
-   (`ctx.tool`, `ctx.command`).
+1. No `http.request`, o plugin anota a credencial ativa no envio. No `http.response` de um 429, ele
+   recupera essa credencial e o reset dos headers, sem ler o corpo.
+2. No hook `retry` (`error.status === 429`), a credencial que falhou entra em cooldown até o reset do
+   provedor; sem ele, até `defaultCooldownMs`.
+3. O plugin ativa a próxima credencial elegível do mesmo provedor (`ctx.credential.activate`) e
+   define `decision = { retry: true, delay: 0 }`.
+4. Quando todas estão em cooldown, a decisão do OpenCode fica intacta e a sessão recebe um aviso
+   (`ctx.session.synthetic`), uma vez por episódio.
+5. O estado de cooldown fica em `ctx.storage`. Status e troca manual entram como ferramenta
+   (`ctx.tool`) e comando (`ctx.command`).
 
-**TBD**: como ler os headers de reset do provedor (hooks de HTTP citados pelo dono; confirme o nome e
-o formato nos tipos de `@opencode/plugin` antes de usar).
+**Pendente de verificação manual no host**: se a credencial ativada no `retry` já vale na repetição.
+Pela leitura do bundle do OpenCode 2.4.2, vale.
 
 ## Stack
 
@@ -63,7 +67,16 @@ Não adicione uma biblioteca que duplique a função de outra já adotada.
 
 Variáveis obrigatórias ausentes ou inválidas encerram o startup com mensagem em pt-BR. Variável nova
 entra no `.env.example` e nesta tabela no mesmo commit. O plugin recebe configuração pelas `options`
-do `opencode.jsonc`, não pelo `.env`.
+do `opencode.jsonc`, não pelo `.env`:
+
+| Opção do plugin | Default | Finalidade |
+| --- | --- | --- |
+| `defaultCooldownMs` | `300000` (5 min) | Cooldown quando o provedor não informa reset |
+| `maxCooldownMs` | `604800000` (7 dias) | Teto de qualquer cooldown |
+| `providers` | todos | Provedores onde a rotação atua |
+| `notify` | `true` | Aviso na sessão quando todas esgotam ou a troca falha |
+
+Opção desconhecida ou inválida faz o plugin falhar na carga com mensagem em pt-BR.
 
 ## Decisões
 
@@ -72,8 +85,15 @@ do `opencode.jsonc`, não pelo `.env`.
   `opencode-htop`; sem publicação no npm.
 - Nenhum serviço compartilhado (Mongo, Redis, MinIO…): o estado fica em `ctx.storage`.
 - Servidor de health separado do plugin, só para o deploy do Opex.
+- Ordem de rotação: a do cofre (`ctx.integration.get`), circular, a partir da ativa.
+- Reset do rate limit: maior instante entre `error.retryAfterMs` e os headers conhecidos
+  (`anthropic-ratelimit-*`, `retry-after`, `x-ratelimit-*`), com teto em `maxCooldownMs`.
+- Ativação global: isolar por sessão exigiria ler o segredo, o que é proibido. A troca vale para todas
+  as sessões.
+- Aviso ao usuário por mensagem sintética na sessão, só no esgotamento ou na falha da troca.
+- Sem logs no plugin: o stdout do OpenCode atrapalharia o TUI, e o Pino fica restrito ao servidor.
 
 ## Pendências
 
-- Formato e origem do reset do rate limit por provedor: TBD.
-- Ordem de rotação entre credenciais (ordem do cofre ou configurável): TBD.
+- Formato do reset do OpenCode Go: TBD (hoje caem os headers genéricos ou o cooldown padrão).
+- Verificação manual no host de que a credencial ativada no `retry` vale na repetição.
