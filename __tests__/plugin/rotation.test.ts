@@ -353,6 +353,13 @@ describe("segredos e ciclo de vida", () => {
   it("o cleanup desfaz todos os registros", async () => {
     const { fake, cleanup } = await setup([anthropic()])
     await cleanup?.()
-    expect(fake.disposed.sort()).toEqual(["command", "hook:http.request", "hook:http.response", "hook:retry", "tool"])
+    expect(fake.disposed.sort()).toEqual([
+      "command",
+      "hook:http.request",
+      "hook:http.response",
+      "hook:retry",
+      "rpc:nandobfer.opencode-multiaccount",
+      "tool",
+    ])
   })
 })

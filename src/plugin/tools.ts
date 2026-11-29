@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import type { CooldownStore } from "./cooldowns.ts"
 import type { Host } from "./host.ts"
+import type { RotationConfigStore } from "./rotation-config.ts"
 import { collectStatus, formatStatus, switchCredential, UserFacingError } from "./status.ts"
 
 export const TOOL_NAMESPACE = "multiaccount"
@@ -8,6 +9,8 @@ export const TOOL_NAMESPACE = "multiaccount"
 export interface ToolDeps {
   readonly host: Host
   readonly store: CooldownStore
+  /** Ordem e conjunto da rotação; sem ele, o status mostra a ordem do cofre com todas em uso. */
+  readonly config?: RotationConfigStore
   readonly onSwitch: (integrationID: string) => void
 }
 
@@ -56,7 +59,7 @@ export async function registerTools(tool: Plugin.Context["tool"], deps: ToolDeps
       options: { namespace: TOOL_NAMESPACE },
       execute: async (input) => {
         const provider = readOptionalString(readInput(input), "provider")
-        const statuses = await collectStatus(deps.host, deps.store, Date.now(), provider)
+        const statuses = await collectStatus(deps.host, deps.store, Date.now(), provider, deps.config)
         return { content: formatStatus(statuses) }
       },
     })

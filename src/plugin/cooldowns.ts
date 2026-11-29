@@ -71,7 +71,7 @@ export function createCooldownStore(storage: Host["storage"]): CooldownStore {
         return toRecord(credentialID, existing)
       }
       const stored: StoredCooldown = { until: cooldown.until, source: cooldown.source, setAt: now }
-      await storage.set(key, stored)
+      await storage.set(key, { until: stored.until, source: stored.source, setAt: stored.setAt })
       return toRecord(credentialID, stored)
     },
     async clear(integrationID, credentialID) {

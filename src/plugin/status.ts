@@ -3,6 +3,7 @@ import { activeCredentialID, credentialRefs, resolveIntegrationID, type Credenti
 import type { Host, IntegrationSummary } from "./host.ts"
 import { withIntegrationLock } from "./lock.ts"
 import { credentialName, formatInstant, sourceLabel } from "./messages.ts"
+import { rotationList, type RotationConfigStore } from "./rotation-config.ts"
 
 export class UserFacingError extends Error {
   constructor(message: string) {
@@ -14,6 +15,8 @@ export class UserFacingError extends Error {
 export interface CredentialStatus extends CredentialRef {
   readonly active: boolean
   readonly cooldown: CooldownRecord | undefined
+  /** Fora da rotação: o Opex (pelo RPC) tirou a credencial do rodízio. */
+  readonly excluded: boolean
 }
 
 export interface IntegrationStatus {
@@ -27,16 +30,19 @@ async function describeIntegration(
   store: CooldownStore,
   integration: IntegrationSummary,
   now: number,
+  config: RotationConfigStore | undefined,
 ): Promise<IntegrationStatus> {
   const activeID = activeCredentialID(await host.activeConnection(integration.id))
   const cooldowns = await store.active(integration.id, now)
+  const rotation = rotationList(credentialRefs(integration.connections), await config?.get(integration.id))
   return {
     integrationID: integration.id,
     name: integration.name,
-    credentials: credentialRefs(integration.connections).map((credential) => ({
+    credentials: rotation.list.map((credential) => ({
       ...credential,
       active: credential.id === activeID,
       cooldown: cooldowns.get(credential.id),
+      excluded: rotation.excluded.has(credential.id),
     })),
   }
 }
@@ -57,6 +63,7 @@ export async function collectStatus(
   store: CooldownStore,
   now: number,
   provider?: string,
+  config?: RotationConfigStore,
 ): Promise<IntegrationStatus[]> {
   const integrations =
     provider === undefined
@@ -64,7 +71,7 @@ export async function collectStatus(
       : [await requireIntegration(host, provider)]
   const result: IntegrationStatus[] = []
   for (const integration of integrations) {
-    result.push(await describeIntegration(host, store, integration, now))
+    result.push(await describeIntegration(host, store, integration, now, config))
   }
   return result
 }
@@ -81,6 +88,7 @@ export function formatStatus(statuses: readonly IntegrationStatus[]): string {
     for (const credential of status.credentials) {
       const flags: string[] = []
       if (credential.active) flags.push("ativa")
+      if (credential.excluded) flags.push("fora da rotação")
       if (credential.cooldown !== undefined) {
         flags.push(
           `em cooldown até ${formatInstant(credential.cooldown.until)} (${sourceLabel(credential.cooldown.source)})`,

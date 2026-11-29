@@ -5,6 +5,7 @@ import { withIntegrationLock } from "./lock.ts"
 import { activationFailedNotice, allExhaustedNotice } from "./messages.ts"
 import { isProviderEnabled, type MultiaccountOptions } from "./options.ts"
 import { computeCooldown, resetFromHeaders } from "./reset.ts"
+import { rotationList, type RotationConfigStore } from "./rotation-config.ts"
 
 export interface RetryDecision {
   readonly retry: true
@@ -15,6 +16,10 @@ export interface RotationDeps {
   readonly host: Host
   readonly store: CooldownStore
   readonly options: MultiaccountOptions
+  /** Ordem e conjunto da rotação gravados pelo RPC; sem ele (ou sem configuração), todas na ordem do cofre. */
+  readonly config?: RotationConfigStore
+  /** Avisado quando o estado de uma integração muda (cooldown gravado ou credencial trocada). */
+  readonly onChange?: (integrationID: string) => void
   readonly now?: () => number
 }
 
@@ -137,6 +142,7 @@ export function createRotation(deps: RotationDeps): Rotation {
       options,
     })
     await store.set(integrationID, failedID, cooldown, at)
+    deps.onChange?.(integrationID)
     const cooldowns = await store.active(integrationID, at)
     const blocked = new Set(cooldowns.keys())
 
@@ -148,7 +154,8 @@ export function createRotation(deps: RotationDeps): Rotation {
       }
     }
 
-    const next = pickNext(credentials, activeID ?? failedID, blocked)
+    const rotation = rotationList(credentials, await deps.config?.get(integrationID))
+    const next = pickNext(rotation.list, activeID ?? failedID, blocked, rotation.excluded)
     if (next === undefined) {
       await notifyOnce("exhausted", sessionID, integrationID, allExhaustedNotice(integrationID, earliestUntil(cooldowns)))
       return undefined
@@ -160,6 +167,7 @@ export function createRotation(deps: RotationDeps): Rotation {
       await notifyOnce("activation", sessionID, integrationID, activationFailedNotice(integrationID, next))
       return undefined
     }
+    deps.onChange?.(integrationID)
     clearNotices(sessionID, integrationID)
     return { retry: true, delay: 0 }
   }

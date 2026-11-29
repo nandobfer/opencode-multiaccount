@@ -4,14 +4,28 @@ import { createCooldownStore } from "./cooldowns.ts"
 import { createHost } from "./host.ts"
 import { parseOptions } from "./options.ts"
 import { createRotation } from "./rotation.ts"
+import { createRotationConfigStore } from "./rotation-config.ts"
+import { registerRpc } from "./rpc-handlers.ts"
 import { registerTools, type ToolDeps } from "./tools.ts"
 
 export async function setupMultiaccount(ctx: Plugin.Context): Promise<Plugin.Cleanup> {
   const options = parseOptions(ctx.options)
   const host = createHost(ctx)
   const store = createCooldownStore(host.storage)
-  const rotation = createRotation({ host, store, options })
-  const deps: ToolDeps = { host, store, onSwitch: (integrationID) => rotation.resetNotices(integrationID) }
+  const config = createRotationConfigStore(host.storage)
+  // O RPC é registrado depois da rotação; até lá, as mudanças não têm a quem avisar.
+  let notify: (integrationID: string) => void = () => undefined
+  const onChange = (integrationID: string) => notify(integrationID)
+  const rotation = createRotation({ host, store, options, config, onChange })
+  const deps: ToolDeps = {
+    host,
+    store,
+    config,
+    onSwitch: (integrationID) => {
+      rotation.resetNotices(integrationID)
+      onChange(integrationID)
+    },
+  }
 
   const registrations = [
     await ctx.session.hook("http.request", async (event) => {
@@ -53,7 +67,12 @@ export async function setupMultiaccount(ctx: Plugin.Context): Promise<Plugin.Cle
     await registerCommands(ctx.command, deps),
   ]
 
+  const rpc = await registerRpc(ctx.rpc, { host, store, config })
+  notify = rpc.notify
+  registrations.push(rpc.registration)
+
   return async () => {
+    notify = () => undefined
     for (const registration of registrations.reverse()) await registration.dispose()
   }
 }
