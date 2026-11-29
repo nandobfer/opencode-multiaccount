@@ -47,9 +47,11 @@ planejada como código existente.
 - A seção 6 é a stack adotada. Novas bibliotecas podem entrar quando necessárias, mas não adicione
   uma que duplique a função de outra já adotada.
 - Use pnpm exclusivamente; o repositório é um pacote único (não vire monorepo sem pedido).
-- Scripts avulsos rodam com `npx tsx`; o `package.json` só tem `dev`, `build`, `start`, `typecheck` e
-  `test`.
-- Nunca execute comandos de build (`pnpm build`, `docker build`, `docker compose build`) sem
+- Scripts avulsos rodam com `npx tsx`; o `package.json` só tem `dev`, `start`, `typecheck` e `test`.
+  **Não há script `build`**: na instalação por `github:`, ele dispara o *git-prepare* do npm, que roda
+  `install` com o binário do `opencode` e falha ("Unrecognized flag: --force"). O Dockerfile compila o
+  servidor de health com `pnpm exec tsc -p tsconfig.build.json`.
+- Nunca execute comandos de build (`tsc -p tsconfig.build.json`, `docker build`, `docker compose build`) sem
   solicitação explícita do usuário. Valide com `pnpm typecheck` e testes focados.
 - **Nunca execute a suíte completa de testes sem solicitação explícita do usuário.** Rode só os testes
   do código afetado, selecionados por arquivo ou caso.

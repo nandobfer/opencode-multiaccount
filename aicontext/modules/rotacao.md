@@ -5,6 +5,10 @@
 **Implementado** (OM-1): rotação no 429, cooldown por credencial, aviso de esgotamento, ferramenta e
 comando de status e troca manual. Coberto por testes em `__tests__/plugin/`.
 
+**Implementado** (OPE-224 do Opex, versão 0.3.0): ordem e conjunto da rotação configuráveis por
+clientes do servidor OpenCode (o Opex) pelo RPC `nandobfer.opencode-multiaccount`, guardados em
+`ctx.storage`. Sem configuração, vale o comportamento anterior (todas, na ordem do cofre).
+
 **Pendente de verificação manual no host**: confirmar que a credencial ativada dentro do hook `retry`
 já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2.4.2 indica que sim:
 `SessionRunner.runStep` remonta a requisição a cada volta do retry, e o
@@ -25,6 +29,10 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
 - `src/plugin/status.ts`: status por provedor e troca manual (`switchCredential`).
 - `src/plugin/tools.ts`, `src/plugin/commands.ts`: ferramentas `multiaccount_*` e comando
   `/multiaccount`.
+- `src/plugin/rotation-config.ts`: configuração da rotação (`rotation/<integrationID>`), a lista efetiva
+  (`rotationList`) e as regras de ordem e seleção (`applyOrder`, `applySelection`).
+- `src/plugin/rotation-state.ts`: leitura do estado e gravações da configuração, na fila da integração.
+- `src/plugin/rpc.ts`: contrato do RPC (`Rpc.define`, exportado em `./rpc`); `rpc-handlers.ts` o registra.
 - `src/plugin/lock.ts`: fila por integração, compartilhada pela rotação e pela troca manual.
 - `src/plugin/messages.ts`: textos em pt-BR.
 
@@ -50,7 +58,7 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
       mantido.
    3. Se a ativa já mudou e a nova ativa está elegível, o plugin só define
       `decision = { retry: true, delay: 0 }`, sem trocar de novo.
-   4. Caso contrário, chama `pickNext`, `credential.activate` e define
+   4. Caso contrário, monta a lista efetiva da rotação (`rotationList`), chama `pickNext`, `credential.activate` e define
       `decision = { retry: true, delay: 0 }`. Essa decisão sobrescreve inclusive uma base
       `{ retry: false }`, como a que o `x-should-retry: false` do plugin da Anthropic produz.
    5. Se não houver credencial elegível, a decisão do OpenCode fica intacta e a sessão recebe o aviso
@@ -65,9 +73,14 @@ já vale na repetição da mesma requisição. A leitura do bundle do OpenCode 2
 
 - **Provedor → integração:** `ctx.provider.get({ providerID }).data.integrationID`. Na falta desse
   vínculo, o id da integração é o do provedor.
-- **Ordem de rotação:** a do cofre (`ctx.integration.get(...).data.connections`), circular, começando
-  depois da ativa. São puladas:
+- **Ordem de rotação:** a lista efetiva, circular, começando depois da ativa (D1 da OPE-224: ao sair do
+  cooldown, uma conta mais acima **não** volta a ser a ativa; ela só volta quando chegar a vez). A lista
+  efetiva é a ordem gravada pelo RPC; credenciais que a configuração não conhece (ex.: criadas no TUI)
+  entram no fim, na ordem do cofre e **em uso**; ids que não existem mais são descartados. Sem
+  configuração, é a ordem do cofre (`ctx.integration.get(...).data.connections`). A posição de partida
+  vale mesmo que a ativa esteja fora da rotação. São puladas:
   - conexões `type: "env"`;
+  - credenciais fora da rotação (`excluded`);
   - credenciais com `status` (por exemplo, `needs_auth`);
   - credenciais em cooldown;
   - a própria ativa.
@@ -119,8 +132,33 @@ Uma chave desconhecida ou um valor inválido faz o `setup` lançar `OptionsError
 
 ## Storage (`ctx.storage`)
 
-- Chave: `cooldown/<integrationID>/<credentialID>`, com os dois ids passados por `encodeURIComponent`.
-- Valor: `{ until: number, source: "retry-after" | "reset-header" | "default", setAt: number }`.
+- Cooldown: chave `cooldown/<integrationID>/<credentialID>`, com os dois ids passados por
+  `encodeURIComponent`; valor `{ until: number, source: "retry-after" | "reset-header" | "default", setAt: number }`.
+- Rotação: chave `rotation/<integrationID>` (id com `encodeURIComponent`); valor
+  `{ order: string[], excluded: string[], updatedAt: number }`. Guarda as **excluídas**, não as
+  selecionadas, para que uma credencial nova entre já em uso. Valor inválido é ignorado (equivale a sem
+  configuração).
+
+## RPC `nandobfer.opencode-multiaccount`
+
+Chamável por HTTP (`client.rpc.call({ rpcID, method, input })`) ou por outro plugin. Só ids e instantes;
+rótulos e métodos o cliente lê pela API do OpenCode.
+
+| Método | Entrada | Saída | Erros declarados |
+| --- | --- | --- | --- |
+| `state` | `{ integrationID?: string }` | `{ version, integrations: [{ integrationID, configured, order, excluded, activeID, cooldowns: [{ credentialID, until, source }] }] }` (sem id: as integrações com credenciais salvas) | `unknown_integration` |
+| `setOrder` | `{ integrationID, order: string[] }` | estado da integração | `unknown_integration`, `unknown_credential` |
+| `setSelected` | `{ integrationID, credentialID, selected }` | estado da integração | `unknown_integration`, `unknown_credential`, `active_credential`, `last_credential` |
+
+- `setOrder`: os ids informados vão para o início, na ordem dada; os que faltarem seguem no fim, na
+  ordem atual. As excluídas continuam excluídas.
+- `setSelected false`: recusa a credencial ativa (`active_credential`: ative outra antes) e a última em
+  uso (`last_credential`), então a integração nunca fica sem credencial em uso.
+- As gravações rodam na fila da integração (a mesma da rotação), então gravações seguidas não se
+  sobrescrevem.
+- Evento `updated` (`{ integrationID }`): emitido ao gravar um cooldown, ao trocar a ativa (rotação ou
+  troca manual) e a cada gravação do RPC. É só aviso: falha ao emitir não afeta nada. O Opex não o
+  assina (lê o estado por rotina de 15 s).
 
 ## Ferramentas (namespace `multiaccount`)
 
@@ -139,7 +177,8 @@ Uma chave desconhecida ou um valor inválido faz o `setup` lançar `OptionsError
 
 ## Comando `/multiaccount`
 
-- `/multiaccount` ou `/multiaccount status [provedor]`: mostra o status.
+- `/multiaccount` ou `/multiaccount status [provedor]`: mostra o status, na ordem da rotação, com
+  "fora da rotação" nas excluídas.
 - `/multiaccount usar <provedor> <id|rótulo>`: troca a credencial. O rótulo pode ter espaços.
 - A resposta, de sucesso ou de erro, vai para a sessão como mensagem sintética (`resume: false`).
 
@@ -164,5 +203,7 @@ Uma chave desconhecida ou um valor inválido faz o `setup` lançar `OptionsError
   - esgotamento, com aviso único e episódios;
   - falha no `activate`, escopo, segredos e cleanup.
 - `reset.test.ts`, `cooldowns.test.ts` e `options.test.ts`: as funções puras e o storage.
+- `rotation-config.test.ts`: lista efetiva, `pickNext` com excluídas, regras de ordem e seleção, o RPC
+  (estado sem segredo, gravações, erros declarados, concorrência, evento) e a rotação respeitando a ordem.
 - `tools.test.ts` e `commands.test.ts`: catálogo, status, troca por id e rótulo, cooldown limpo,
   erros acionáveis, reinício dos avisos e troca manual durante uma rotação em andamento.

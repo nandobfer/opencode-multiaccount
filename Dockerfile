@@ -17,7 +17,8 @@ CMD ["pnpm", "dev"]
 
 FROM deps AS builder
 COPY . .
-RUN pnpm run build
+# Sem script `build` no package.json (o git-prepare do `github:` o rodaria com o binário do opencode).
+RUN pnpm exec tsc -p tsconfig.build.json
 
 FROM base AS prod-deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

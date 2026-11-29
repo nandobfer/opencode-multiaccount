@@ -9,7 +9,7 @@ export async function runCommand(deps: ToolDeps, text: string): Promise<string> 
   const args = text.trim().split(/\s+/).filter((part) => part !== "")
   const [action, provider, ...rest] = args
   if (action === undefined || action === "status") {
-    const statuses = await collectStatus(deps.host, deps.store, Date.now(), provider)
+    const statuses = await collectStatus(deps.host, deps.store, Date.now(), provider, deps.config)
     return formatStatus(statuses)
   }
   if (action === "usar") {

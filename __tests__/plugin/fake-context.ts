@@ -61,6 +61,9 @@ export function createFakeContext(input: {
   const activations: string[] = []
   const disposed: string[] = []
   const activationsStarted: string[] = []
+  type RpcHandler = (input: unknown, context: unknown) => Promise<unknown>
+  const rpcHandlers = new Map<string, RpcHandler>()
+  const rpcEvents: { name: string; data: unknown }[] = []
   const failures = {
     activate: false,
     activateDelayMs: 0,
@@ -176,6 +179,19 @@ export function createFakeContext(input: {
         return { data: {} }
       },
     },
+    rpc: {
+      register: async (definition: { id: string }, handlers: Record<string, RpcHandler>) => {
+        for (const [name, handler] of Object.entries(handlers)) rpcHandlers.set(name, handler)
+        return {
+          ...registration(`rpc:${definition.id}`),
+          events: {
+            emit: async (name: string, data: unknown) => {
+              rpcEvents.push({ name, data })
+            },
+          },
+        }
+      },
+    },
     tool: {
       transform: async (callback: (editor: unknown) => void) => {
         callback({
@@ -210,6 +226,16 @@ export function createFakeContext(input: {
     activationsStarted,
     disposed,
     failures,
+    rpcEvents,
+    /** Chama um método do RPC como um cliente; erros declarados voltam como `{ error: { type, message, data } }`. */
+    async rpc(method: string, input: unknown): Promise<unknown> {
+      const handler = rpcHandlers.get(method)
+      if (handler === undefined) throw new Error(`método RPC ${method} não registrado`)
+      return handler(input, {
+        signal: new AbortController().signal,
+        error: (type: string, message: string, data: unknown) => ({ error: { type, message, data } }),
+      })
+    },
     async setup() {
       const cleanup = await setupMultiaccount(this.ctx)
       return cleanup

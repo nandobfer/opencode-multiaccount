@@ -11,7 +11,8 @@ ele é carregado pelo OpenCode.
 - Estágios: `base` → `deps` → `dev` → `builder` → `prod-deps` → `runner`.
 - Imagem base `node:22-alpine`; pnpm via corepack (`packageManager` do `package.json`), instalação com
   `--frozen-lockfile --ignore-scripts`.
-- O `builder` compila `src/server` com `tsconfig.build.json` para `dist/`. O `runner` leva só
+- O `builder` compila `src/server` com `pnpm exec tsc -p tsconfig.build.json` para `dist/` (sem script
+  `build` no `package.json`; ver `AGENTS.md`). O `runner` leva só
   `dist/`, as dependências de produção e o `package.json` (lido para nome e versão do health).
 - Executa como `node`, sem privilégios.
 - `.env*`, `.git`, `node_modules`, `dist` e `worktrees` ficam fora do contexto (`.dockerignore`).

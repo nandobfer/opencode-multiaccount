@@ -32,13 +32,16 @@ export async function resolveIntegrationID(host: Host, providerID: string): Prom
 }
 
 /**
- * Próxima credencial elegível na ordem do cofre, circular, começando depois de `currentID`.
- * Ignora a própria `currentID`, as bloqueadas (cooldown) e as que pedem atenção.
+ * Próxima credencial elegível na ordem da rotação (lista efetiva, completa), circular, começando depois
+ * de `currentID`. Ignora a própria `currentID`, as bloqueadas (cooldown), as fora da rotação
+ * (`excluded`) e as que pedem atenção. A posição de partida vale mesmo que `currentID` esteja fora da
+ * rotação.
  */
 export function pickNext(
   credentials: readonly CredentialRef[],
   currentID: string | undefined,
   blocked: ReadonlySet<string>,
+  excluded: ReadonlySet<string> = new Set(),
 ): CredentialRef | undefined {
   if (credentials.length === 0) return undefined
   const start = currentID === undefined ? -1 : credentials.findIndex((credential) => credential.id === currentID)
@@ -46,7 +49,7 @@ export function pickNext(
     const candidate = credentials[(start + offset + credentials.length) % credentials.length]
     if (candidate === undefined) continue
     if (candidate.id === currentID) continue
-    if (blocked.has(candidate.id) || candidate.needsAttention) continue
+    if (blocked.has(candidate.id) || excluded.has(candidate.id) || candidate.needsAttention) continue
     return candidate
   }
   return undefined

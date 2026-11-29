@@ -29,6 +29,9 @@ export interface StorageItem {
   readonly value: unknown
 }
 
+/** Valor JSON aceito pelo `ctx.storage` do OpenCode. */
+export type StorageJson = null | boolean | number | string | readonly StorageJson[] | { readonly [key: string]: StorageJson }
+
 export interface StoredCooldown {
   readonly until: number
   readonly source: string
@@ -48,7 +51,7 @@ export interface Host {
   notify(sessionID: string, text: string): Promise<void>
   readonly storage: {
     get(key: string): Promise<unknown>
-    set(key: string, value: StoredCooldown): Promise<void>
+    set(key: string, value: StorageJson): Promise<void>
     remove(key: string): Promise<void>
     scan(prefix: string): Promise<readonly StorageItem[]>
   }
@@ -115,7 +118,7 @@ export function createHost(ctx: Plugin.Context): Host {
     },
     storage: {
       get: (key) => ctx.storage.get(key),
-      set: (key, value) => ctx.storage.set(key, { until: value.until, source: value.source, setAt: value.setAt }),
+      set: (key, value) => ctx.storage.set(key, value),
       remove: (key) => ctx.storage.remove(key),
       async scan(prefix) {
         const items: StorageItem[] = []
